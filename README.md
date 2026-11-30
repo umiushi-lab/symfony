@@ -19,7 +19,11 @@ EC-CUBE 3.0.18 requires Symfony `>=2.7,<2.8`. Symfony 2.7 reached its end of lif
 | config | CVE-2026-123824 |
 | process | CVE-2024-51736, CVE-2026-24739 (Windows only; not exercised, the test environment is Linux) |
 
-Not applicable to 2.7 (the code does not exist): CVE-2026-45077 (monolog-bridge has no `server:log` command or handler), CVE-2026-121623 (serializer has no `DataUriNormalizer`), CVE-2026-133761 (serializer has no `CsvEncoder`), CVE-2026-133752 (serializer has no `#[Ignore]`/`@Ignore` and no discriminator map; with `object_to_populate`, the `@Groups` of a child class only add to those of its parents in 2.7, so the requested class never allows more than the populated one). monolog-bridge is included unchanged so that the whole set comes from one place.
+Not applicable to 2.7 (the code does not exist): CVE-2026-45077 (monolog-bridge has no `server:log` command or handler), CVE-2026-121623 (serializer has no `DataUriNormalizer`), CVE-2026-133761 (serializer has no `CsvEncoder`), CVE-2026-133752 (serializer has no `#[Ignore]`/`@Ignore` and no discriminator map; with `object_to_populate`, the `@Groups` of a child class only add to those of its parents in 2.7, so the requested class never allows more than the populated one). CVE-2026-123339 is listed for http-kernel 2.8.44 and later only, but 2.7.52 has the same `SubRequestHandler`; its upstream fix is the one CVE-2026-133743 completes, and with the CVE-2026-133743 backport `SubRequestHandler` no longer trusts 127.0.0.1 or changes the trusted header names globally, so the main request cannot pick up those settings while a fragment is rendered.
+
+EC-CUBE 3.0.18-p7 and later require `symfony/http-kernel` `^2.8.52` (a Dependabot update; EC-CUBE's own code does not use anything new in 2.8). This package provides http-kernel 2.7.52 with the fixes, so change that line of the shop's `composer.json` back to `">=2.7,<2.8"` before installing it. 2.8.52 itself still has CVE-2026-133743, CVE-2026-123339 and CVE-2022-24894.
+
+monolog-bridge is included unchanged so that the whole set comes from one place.
 
 Where this differs from upstream:
 
