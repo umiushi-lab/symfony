@@ -129,6 +129,37 @@ class UrlMatcherTest extends TestCase
         $this->assertEquals(array('_route' => 'bar', 'foo' => 'foo', 'bar' => 'bar'), $matcher->match('/'));
         $this->assertEquals(array('_route' => 'bar', 'foo' => 'a', 'bar' => 'bar'), $matcher->match('/a'));
         $this->assertEquals(array('_route' => 'bar', 'foo' => 'a', 'bar' => 'b'), $matcher->match('/a/b'));
+
+        $collection = new RouteCollection();
+        $collection->add('bar', new Route('/{foo}/{bar}/{baz}', array('foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'), array()));
+        $matcher = $this->getUrlMatcher($collection);
+        $this->assertEquals(array('_route' => 'bar', 'foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'), $matcher->match('/'));
+        $this->assertEquals(array('_route' => 'bar', 'foo' => 'a', 'bar' => 'bar', 'baz' => 'baz'), $matcher->match('/a'));
+        $this->assertEquals(array('_route' => 'bar', 'foo' => 'a', 'bar' => 'b', 'baz' => 'baz'), $matcher->match('/a/b'));
+        $this->assertEquals(array('_route' => 'bar', 'foo' => 'a', 'bar' => 'b', 'baz' => 'c'), $matcher->match('/a/b/c'));
+    }
+
+    /**
+     * @dataProvider providePathsSkippingTheFirstOptionalVariable
+     */
+    public function testRouteWithOnlyOptionalVariablesCannotSkipTheFirstOne($path, array $defaults, $pathinfo)
+    {
+        $collection = new RouteCollection();
+        $collection->add('bar', new Route($path, $defaults, array('foo' => 'a|foo')));
+        $matcher = $this->getUrlMatcher($collection);
+
+        $this->{method_exists($this, $_ = 'expectException') ? $_ : 'setExpectedException'}('Symfony\Component\Routing\Exception\ResourceNotFoundException');
+        $matcher->match($pathinfo);
+    }
+
+    public function providePathsSkippingTheFirstOptionalVariable()
+    {
+        return array(
+            array('/{foo}/{bar}', array('foo' => 'foo', 'bar' => 'bar'), '//b'),
+            array('/{foo}/{bar}/{baz}', array('foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'), '//b'),
+            array('/{foo}/{bar}/{baz}', array('foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'), '//b/c'),
+            array('/{foo}.{_format}', array('foo' => 'foo', '_format' => 'html'), '/.json'),
+        );
     }
 
     public function testMatchWithPrefixes()
