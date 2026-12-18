@@ -154,6 +154,64 @@ class FileBagTest extends TestCase
         $this->assertEquals($file, $files['image']['file']);
     }
 
+    /**
+     * @dataProvider provideIncompletePhpFileEntries
+     */
+    public function testShouldIgnoreIncompletePhpFileEntries($clientKey, array $missingKeys)
+    {
+        $tmpFile = $this->createTempFile();
+        $parallel = array('name' => '', 'type' => '', 'tmp_name' => '', 'error' => '', 'size' => '', 'zzz' => '');
+        $entry = array(
+            'name' => $parallel,
+            'type' => $parallel,
+            'tmp_name' => $parallel,
+            'error' => $parallel,
+            'size' => array_map('intval', $parallel),
+        );
+        // the values that PHP takes from the client, like file names, form a file record of their own
+        $entry[$clientKey] = array('name' => 'a.txt', 'type' => 'text/plain', 'tmp_name' => $tmpFile, 'error' => '0', 'size' => '1');
+
+        foreach ($missingKeys as $key) {
+            unset($entry[$key]);
+        }
+
+        $bag = new FileBag(array('photos' => $entry));
+
+        $this->assertNull($bag->get('photos'));
+    }
+
+    public function provideIncompletePhpFileEntries()
+    {
+        return array(
+            'content types' => array('type', array('name', 'error')),
+            'client names' => array('name', array('error')),
+            'no tmp_name' => array('type', array('name', 'error', 'tmp_name')),
+        );
+    }
+
+    public function testShouldConvertCompletePhpFileEntriesWithChildrenNamedLikeFileKeys()
+    {
+        $tmpFile = $this->createTempFile();
+        $bag = new FileBag(array('photos' => array(
+            'name' => array('name' => 'a.txt'),
+            'type' => array('name' => 'text/plain'),
+            'tmp_name' => array('name' => $tmpFile),
+            'error' => array('name' => 0),
+            'size' => array('name' => 1),
+        )));
+
+        $photos = $bag->get('photos');
+        $this->assertInstanceOf('Symfony\Component\HttpFoundation\File\UploadedFile', $photos['name']);
+    }
+
+    public function testShouldKeepUploadedFilesUnderChildrenNamedLikeFileKeys()
+    {
+        $file = new UploadedFile($this->createTempFile(), 'a.txt', 'text/plain', null, null, true);
+        $bag = new FileBag(array('photos' => array('name' => $file)));
+
+        $this->assertSame(array('name' => $file), $bag->get('photos'));
+    }
+
     protected function createTempFile()
     {
         return tempnam(sys_get_temp_dir().'/form_test', 'FormTest');
