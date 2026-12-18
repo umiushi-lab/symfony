@@ -22,11 +22,14 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  */
 class Ssi implements SurrogateInterface
 {
+    const MAX_DEPTH = 15;
+
     private $contentTypes;
     private $phpEscapeMap = array(
         array('<?', '<%', '<s', '<S'),
         array('<?php echo "<?"; ?>', '<?php echo "<%"; ?>', '<?php echo "<s"; ?>', '<?php echo "<S"; ?>'),
     );
+    private $depth = 0;
 
     /**
      * @param array $contentTypes An array of content-type that should be parsed for SSI information
@@ -122,7 +125,9 @@ class Ssi implements SurrogateInterface
         }
 
         // we don't use a proper XML parser here as we can have SSI tags in a plain text response
-        $content = $response->getContent();
+        $sections = self::maskCdataSections($response->getContent());
+        $content = $sections[0];
+        $sections = $sections[1];
 
         $chunks = preg_split('#<!--\#include\s+(.*?)\s*-->#', $content, -1, PREG_SPLIT_DELIM_CAPTURE);
         $chunks[0] = str_replace($this->phpEscapeMap[0], $this->phpEscapeMap[1], $chunks[0]);
@@ -148,6 +153,12 @@ class Ssi implements SurrogateInterface
         }
         $content = implode('', $chunks);
 
+        // the masked sections are put back as they were, escaped like the rest of the content
+        foreach ($sections as $placeholder => $section) {
+            $sections[$placeholder] = str_replace($this->phpEscapeMap[0], $this->phpEscapeMap[1], $section);
+        }
+        $content = strtr($content, $sections);
+
         $response->setContent($content);
         $response->headers->set('X-Body-Eval', 'SSI');
 
@@ -172,7 +183,21 @@ class Ssi implements SurrogateInterface
         $subRequest = Request::create($uri, 'get', array(), $cache->getRequest()->cookies->all(), array(), $cache->getRequest()->server->all());
 
         try {
-            $response = $cache->handle($subRequest, HttpKernelInterface::SUB_REQUEST, true);
+            if (self::MAX_DEPTH <= $this->depth) {
+                throw new \RuntimeException(sprintf('Error when rendering "%s" (Maximum include depth of %d reached).', $subRequest->getUri(), self::MAX_DEPTH));
+            }
+
+            ++$this->depth;
+
+            try {
+                $response = $cache->handle($subRequest, HttpKernelInterface::SUB_REQUEST, true);
+            } catch (\Exception $e) {
+                --$this->depth;
+
+                throw $e;
+            }
+
+            --$this->depth;
 
             if (!$response->isSuccessful()) {
                 throw new \RuntimeException(sprintf('Error when rendering "%s" (Status code is %s).', $subRequest->getUri(), $response->getStatusCode()));
@@ -188,5 +213,38 @@ class Ssi implements SurrogateInterface
                 throw $e;
             }
         }
+    }
+
+    /**
+     * Replaces CDATA sections, and comments when $maskComments is true, by placeholders so that the tags they contain are not processed.
+     *
+     * As in Varnish, "<!--esi" comments are not masked, and an unclosed CDATA section or comment runs until the end of the content.
+     * The placeholders contain a line break so that no tag can span over them.
+     *
+     * @param string $content
+     * @param bool   $maskComments
+     *
+     * @return array The masked content and the masked sections indexed by their placeholder
+     */
+    private static function maskCdataSections($content, $maskComments = false)
+    {
+        $sections = array();
+        $masked = '';
+        $offset = 0;
+        $prefix = md5(uniqid(mt_rand(), true))."\n";
+        $pattern = $maskComments ? '/<!\[CDATA\[|<!--(?!esi)/' : '/<!\[CDATA\[/';
+
+        while (preg_match($pattern, $content, $m, PREG_OFFSET_CAPTURE, $offset)) {
+            $open = $m[0][0];
+            $start = $m[0][1];
+            $end = strpos($content, '<!--' === $open ? '-->' : ']]>', $start + strlen($open));
+            $end = false === $end ? strlen($content) : $end + 3;
+            $placeholder = $prefix.count($sections).';';
+            $sections[$placeholder] = (string) substr($content, $start, $end - $start);
+            $masked .= substr($content, $offset, $start - $offset).$placeholder;
+            $offset = $end;
+        }
+
+        return array($masked.substr($content, $offset), $sections);
     }
 }
