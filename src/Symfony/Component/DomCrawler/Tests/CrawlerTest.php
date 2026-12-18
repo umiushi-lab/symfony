@@ -147,6 +147,98 @@ EOF
         $this->assertEquals('foo', $crawler->filterXPath('//div')->attr('class'), '->addXmlContent() adds nodes from an XML string');
     }
 
+    /**
+     * @dataProvider provideXmlContentWithMarkupDeclarations
+     */
+    public function testAddXmlContentIgnoresDocumentsWithMarkupDeclarationsBeforeLibxml212($content)
+    {
+        if (LIBXML_VERSION >= 21200) {
+            $this->markTestSkipped('libxml 2.12+ limits the cost of entities and attribute defaults.');
+        }
+
+        $crawler = new Crawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertCount(0, $crawler);
+    }
+
+    public static function provideXmlContentWithMarkupDeclarations()
+    {
+        $cases = array(
+            'internal entity' => array('<!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>'),
+            'parameter entity' => array('<!DOCTYPE a [<!ENTITY % x "<!-- c -->"> %x;]><a/>'),
+            'attribute defaults' => array('<!DOCTYPE a [<!ATTLIST b c CDATA "d">]><a><b/></a>'),
+            'UTF-16' => array(mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-16LE', 'UTF-8')),
+            'UTF-16 after the encoding declaration' => array('<?xml version="1.0" encoding="UTF-16LE"'.mb_convert_encoding('?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-16LE', 'UTF-8')),
+            'UTF-32' => array(mb_convert_encoding('<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-32BE', 'UTF-8')),
+            'ISO-2022-JP' => array('<?xml version="1.0" encoding="ISO-2022-JP"?><!DOCTYPE a [<!ATT'."\x1B(B".'LIST b c CDATA "d">]><a><b/></a>'),
+            'ISO-2022-JP after a byte order mark' => array("\xEF\xBB\xBF".'<?xml version="1.0" encoding="ISO-2022-JP"?><!DOCTYPE a [<!ENT'."\x1B(B".'ITY x "xx">]><a>&x;</a>'),
+            'ISO-2022-KR' => array('<?xml version="1.0" encoding="ISO-2022-KR"?>'."\x1B$)C".'<!DOCTYPE a [<!ENT'."\x0F".'ITY x "xx">]><a>&x;</a>'),
+            'UTF-7' => array('<?xml version="1.0" encoding="UTF-7"?>+ADwAIQ-DOCTYPE a +AFsAPAAh-ENTITY x +ACI-xx+ACIAPgBdAD4APA-a+AD4AJg-x+ADsAPA-/a+AD4-'),
+            'EBCDIC' => array("\x4C\x6F\xA7\x94\x93\x40\xA5\x85\x99\xA2\x89\x96\x95\x7E\x7F\xF1\x4B\xF0\x7F\x6F\x6E\x4C\x81\x61\x6E"),
+            'contradicting encodings' => array("\xFF\xFE".mb_convert_encoding('<?xml version="1.0" encoding="UTF-16BE"?><a/>', 'UTF-16LE', 'UTF-8')),
+        );
+
+        $utf32 = '<!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>';
+        $cases['byte order mark in the document type keyword'] = array(mb_convert_encoding('<!', 'UTF-32BE', 'UTF-8')."\0\0\xFE\xFF".mb_convert_encoding(substr($utf32, 2), 'UTF-32BE', 'UTF-8'));
+
+        return $cases;
+    }
+
+    /**
+     * @dataProvider provideAmplifyingXmlContent
+     */
+    public function testAddXmlContentIgnoresAmplifyingDocuments($content)
+    {
+        if (LIBXML_VERSION >= 21200) {
+            $this->markTestSkipped('libxml 2.12+ limits the cost of entities and attribute defaults.');
+        }
+
+        $crawler = new Crawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertCount(0, $crawler);
+    }
+
+    public static function provideAmplifyingXmlContent()
+    {
+        $attributes = '';
+        for ($i = 1; $i <= 500; ++$i) {
+            $attributes .= '<!ATTLIST e a'.$i.' CDATA "v">';
+        }
+
+        return array(
+            'parameter entity' => array('<!DOCTYPE r [<!ENTITY % a "'.str_repeat('<!--c-->', 800).'">'.str_repeat('%a;', 2000).']><r/>'),
+            'attribute defaults' => array('<!DOCTYPE r ['.$attributes.']><r>'.str_repeat('<e/>', 500).'</r>'),
+        );
+    }
+
+    /**
+     * @requires extension iconv
+     *
+     * @dataProvider provideXmlContentWithoutMarkupDeclarations
+     */
+    public function testAddXmlContentLoadsDocumentsWithoutMarkupDeclarations($content)
+    {
+        $crawler = new Crawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertSame('ok', $crawler->filterXPath('//a')->attr('b'));
+    }
+
+    public static function provideXmlContentWithoutMarkupDeclarations()
+    {
+        return array(
+            'document type without internal subset' => array('<!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>'),
+            'declarations without document type' => array('<a b="ok"><![CDATA[<!ENTITY x "xx">]]></a>'),
+            'ISO-8859-1' => array('<?xml version="1.0" encoding="ISO-8859-1"?><!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>'),
+            'Shift_JIS' => array('<?xml version="1.0" encoding="Shift_JIS"?><a b="ok"/>'),
+            'UTF-16' => array(mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>', 'UTF-16LE', 'UTF-8')),
+            'UTF-8 with a byte order mark' => array("\xEF\xBB\xBF".'<?xml version="1.0" encoding="UTF-8"?><a b="ok"/>'),
+            'ISO-2022-JP' => array('<?xml version="1.0" encoding="ISO-2022-JP"?><a b="ok">'."\x1B\$B\x46\x7C\x4B\x5C\x1B(B".'</a>'),
+        );
+    }
+
     public function testAddXmlContentCharset()
     {
         $crawler = new Crawler();

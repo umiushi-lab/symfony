@@ -12,6 +12,7 @@
 namespace Symfony\Component\Serializer\Tests\Mapping;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Serializer\Mapping\AttributeMetadata;
 use Symfony\Component\Serializer\Mapping\ClassMetadata;
 
 /**
@@ -62,6 +63,32 @@ class ClassMetadataTest extends TestCase
         $ac1->method('getGroups')->willReturn('a', 'b', 'c');
 
         $this->assertEquals(array('a1' => $ac1), $classMetadata2->getAttributesMetadata());
+    }
+
+    public function testMergeLeavesTheMergedMetadataUntouched()
+    {
+        $parentAttribute = new AttributeMetadata('a1');
+        $parentAttribute->addGroup('a');
+        $parent = new ClassMetadata('parent');
+        $parent->addAttributeMetadata($parentAttribute);
+
+        $interfaceAttribute = new AttributeMetadata('a1');
+        $interfaceAttribute->addGroup('b');
+        $interface = new ClassMetadata('interface');
+        $interface->addAttributeMetadata($interfaceAttribute);
+
+        $child = new ClassMetadata('child');
+        $child->merge($parent);
+        $child->merge($interface);
+
+        $sibling = new ClassMetadata('sibling');
+        $sibling->merge($parent);
+
+        $childAttributes = $child->getAttributesMetadata();
+        $siblingAttributes = $sibling->getAttributesMetadata();
+        $this->assertSame(array('a', 'b'), $childAttributes['a1']->getGroups());
+        $this->assertSame(array('a'), $parentAttribute->getGroups());
+        $this->assertSame(array('a'), $siblingAttributes['a1']->getGroups());
     }
 
     public function testSerialize()

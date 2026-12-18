@@ -642,7 +642,7 @@ class RequestTest extends TestCase
     public function getQueryStringNormalizationData()
     {
         return array(
-            array('foo', 'foo', 'works with valueless parameters'),
+            array('foo', 'foo=', 'works with valueless parameters'),
             array('foo=', 'foo=', 'includes a dangling equal sign'),
             array('bar=&foo=bar', 'bar=&foo=bar', '->works with empty parameters'),
             array('foo=bar&bar=', 'bar=&foo=bar', 'sorts keys alphabetically'),
@@ -651,18 +651,64 @@ class RequestTest extends TestCase
             // PHP also converts "+" to spaces when filling the global _GET or when using the function parse_str.
             array('him=John%20Doe&her=Jane+Doe', 'her=Jane%20Doe&him=John%20Doe', 'normalizes spaces in both encodings "%20" and "+"'),
 
-            array('foo[]=1&foo[]=2', 'foo%5B%5D=1&foo%5B%5D=2', 'allows array notation'),
-            array('foo=1&foo=2', 'foo=1&foo=2', 'allows repeated parameters'),
+            array('foo[]=1&foo[]=2', 'foo%5B0%5D=1&foo%5B1%5D=2', 'allows array notation'),
+            array('foo=1&foo=2', 'foo=2', 'merges repeated parameters'),
             array('pa%3Dram=foo%26bar%3Dbaz&test=test', 'pa%3Dram=foo%26bar%3Dbaz&test=test', 'works with encoded delimiters'),
-            array('0', '0', 'allows "0"'),
-            array('Jane Doe&John%20Doe', 'Jane%20Doe&John%20Doe', 'normalizes encoding in keys'),
+            array('0', '0=', 'allows "0"'),
+            array('Jane Doe&John%20Doe', 'Jane%20Doe=&John%20Doe=', 'normalizes encoding in keys'),
             array('her=Jane Doe&him=John%20Doe', 'her=Jane%20Doe&him=John%20Doe', 'normalizes encoding in values'),
-            array('foo=bar&&&test&&', 'foo=bar&test', 'removes unneeded delimiters'),
+            array('foo=bar&&&test&&', 'foo=bar&test=', 'removes unneeded delimiters'),
             array('formula=e=m*c^2', 'formula=e%3Dm%2Ac%5E2', 'correctly treats only the first "=" as delimiter and the next as value'),
 
             // Ignore pairs with empty key, even if there was a value, e.g. "=value", as such nameless values cannot be retrieved anyway.
             // PHP also does not include them when building _GET.
             array('foo=bar&=a=b&=x=y', 'foo=bar', 'removes params with empty key'),
+
+            // Don't reorder nested query string keys
+            array('foo[]=Z&foo[]=A', 'foo%5B0%5D=Z&foo%5B1%5D=A', 'keeps order of values'),
+            array('foo[Z]=B&foo[A]=B', 'foo%5BZ%5D=B&foo%5BA%5D=B', 'keeps order of keys'),
+
+            array("utf8=\xE2\x9C\x93", 'utf8=%E2%9C%93', 'encodes UTF-8'),
+        );
+    }
+
+    public function testQueryStringsReadDifferentlyByPhpGetDifferentKeys()
+    {
+        parse_str('a=1&a=2', $first);
+        parse_str('a=2&a=1', $second);
+        $this->assertNotSame($first, $second);
+
+        $this->assertNotSame(Request::normalizeQueryString('a=1&a=2'), Request::normalizeQueryString('a=2&a=1'));
+        $this->assertSame('a=2', Request::normalizeQueryString('a=1&a=2'));
+
+        // PHP reads "a.b" as "a_b"
+        parse_str('a.b=1&a_b=2', $first);
+        parse_str('a_b=2&a.b=1', $second);
+        $this->assertNotSame($first, $second);
+        $this->assertNotSame(Request::normalizeQueryString('a.b=1&a_b=2'), Request::normalizeQueryString('a_b=2&a.b=1'));
+    }
+
+    /**
+     * @dataProvider provideQueriesWithMorePairsThanMaxInputVars
+     */
+    public function testGetUriDescribesTheParametersPhpReads($pair, $expectedQuery)
+    {
+        $query = 'lang=xx'.str_repeat('&'.$pair, (int) ini_get('max_input_vars') - 1).'&lang=fr';
+
+        @parse_str($query, $parameters);
+
+        $this->assertSame($expectedQuery, http_build_query($parameters));
+        $this->assertSame($expectedQuery, @Request::normalizeQueryString($query));
+    }
+
+    public function provideQueriesWithMorePairsThanMaxInputVars()
+    {
+        return array(
+            'space' => array('+', 'lang=xx'),
+            'encoded space' => array('%20', 'lang=xx'),
+            'name after a NUL byte' => array('%00x', 'lang=xx'),
+            'spaces with a value' => array('+=x', 'lang=xx'),
+            'parameter' => array('x=1', 'lang=xx&x=1'),
         );
     }
 
@@ -853,6 +899,34 @@ class RequestTest extends TestCase
         $this->assertEquals($expected, $request->getClientIps());
 
         Request::setTrustedProxies(array());
+    }
+
+    /**
+     * @dataProvider getClientIpsWithSeveralHeaderLinesProvider
+     */
+    public function testGetClientIpsWithSeveralHeaderLines($name, $lines)
+    {
+        Request::setTrustedProxies(array('10.0.0.2'));
+
+        $request = Request::create('/', 'GET', array(), array(), array(), array('REMOTE_ADDR' => '10.0.0.2'));
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(array('203.0.113.9', '192.168.1.10'), $request->getClientIps());
+
+        $lines[1] = str_replace('203.0.113.9', '203.0.113.10', $lines[1]);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(array('203.0.113.10', '192.168.1.10'), $request->getClientIps());
+
+        Request::setTrustedProxies(array());
+    }
+
+    public function getClientIpsWithSeveralHeaderLinesProvider()
+    {
+        return array(
+            array('X-Forwarded-For', array('192.168.1.10', '203.0.113.9')),
+            array('Forwarded', array('for=192.168.1.10', 'for=203.0.113.9')),
+        );
     }
 
     public function getClientIpsForwardedProvider()

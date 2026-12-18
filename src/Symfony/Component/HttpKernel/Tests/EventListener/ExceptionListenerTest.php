@@ -91,6 +91,20 @@ class ExceptionListenerTest extends TestCase
         $this->assertCount(3, $logger->getLogs('critical'));
     }
 
+    public function testLoggedMessageDoesNotExpandTheExceptionPlaceholder()
+    {
+        $logger = new TestLogger();
+        $l = new ExceptionListener('foo', $logger);
+
+        $event = new GetResponseForExceptionEvent(new TestKernel(), new Request(), HttpKernelInterface::MASTER_REQUEST, new \Exception('{exception}{exception}'));
+        $l->onKernelException($event);
+
+        $logs = $logger->getLogs('critical');
+        $this->assertCount(1, $logs);
+        $this->assertNotContains('{exception}', $logs[0]);
+        $this->assertContains('{ exception }{ exception }', $logs[0]);
+    }
+
     public function provider()
     {
         if (!class_exists('Symfony\Component\HttpFoundation\Request')) {

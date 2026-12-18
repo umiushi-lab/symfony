@@ -153,6 +153,47 @@ class SsiTest extends TestCase
         $this->assertEquals('no-store', $response->headers->get('surrogate-control'));
     }
 
+    public function testProcessIgnoresTagsInCdataSections()
+    {
+        $esi = new Ssi();
+        $request = Request::create('/');
+        $include = '<?php echo $this->surrogate->handle($this, \'...\', \'\', false) ?>'."\n";
+
+        $cdata = '<![CDATA[<!--#include virtual="/a" --> <?php phpinfo(); ?>]]>';
+        $response = new Response('<r>'.$cdata.'<!--#include virtual="..." -->'.$cdata.'</r>', 200, array('Content-Type' => 'text/xml'));
+        $esi->process($request, $response);
+        $escaped = '<![CDATA[<!--#include virtual="/a" --> <?php echo "<?"; ?>php phpinfo(); ?>]]>';
+        $this->assertSame('<r>'.$escaped.$include.$escaped.'</r>', $response->getContent());
+
+        // an unclosed CDATA section runs until the end of the content
+        $response = new Response('foo <![CDATA[ <!--#include virtual="..." -->', 200, array('Content-Type' => 'text/html'));
+        $esi->process($request, $response);
+        $this->assertSame('foo <![CDATA[ <!--#include virtual="..." -->', $response->getContent());
+    }
+
+    public function testHandleLimitsTheDepthOfNestedIncludes()
+    {
+        $esi = new Ssi();
+        $request = Request::create('/');
+        $calls = 0;
+        $cache = $this->getMockBuilder('Symfony\Component\HttpKernel\HttpCache\HttpCache')->setMethods(array('getRequest', 'handle'))->disableOriginalConstructor()->getMock();
+        $cache->expects($this->any())->method('getRequest')->will($this->returnValue($request));
+        $cache->expects($this->any())->method('handle')->will($this->returnCallback(function () use ($esi, $cache, &$calls) {
+            ++$calls;
+
+            return new Response($esi->handle($cache, '/', '', false));
+        }));
+
+        try {
+            $esi->handle($cache, '/', '', false);
+            $this->fail('The nested includes must be limited.');
+        } catch (\RuntimeException $e) {
+            $this->assertContains('Maximum include depth of 15 reached', $e->getMessage());
+        }
+
+        $this->assertSame(15, $calls);
+    }
+
     public function testHandle()
     {
         $ssi = new Ssi();

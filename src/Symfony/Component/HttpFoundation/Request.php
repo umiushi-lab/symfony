@@ -679,31 +679,25 @@ class Request
             return '';
         }
 
-        $parts = array();
-        $order = array();
+        // the parameters are read as PHP reads them (a repeated name keeps its last value, pairs past
+        // max_input_vars are left out), so that two query strings PHP reads differently never share a key
+        $parameters = HeaderUtils::parseQuery($qs);
 
-        foreach (explode('&', $qs) as $param) {
-            if ('' === $param || '=' === $param[0]) {
-                // Ignore useless delimiters, e.g. "x=y&".
-                // Also ignore pairs with empty key, even if there was a value, e.g. "=value", as such nameless values cannot be retrieved anyway.
-                // PHP also does not include them when building _GET.
-                continue;
-            }
-
-            $keyValuePair = explode('=', $param, 2);
-
-            // GET parameters, that are submitted from a HTML form, encode spaces as "+" by default (as defined in enctype application/x-www-form-urlencoded).
-            // PHP also converts "+" to spaces when filling the global _GET or when using the function parse_str. This is why we use urldecode and then normalize to
-            // RFC 3986 with rawurlencode.
-            $parts[] = isset($keyValuePair[1]) ?
-                rawurlencode(urldecode($keyValuePair[0])).'='.rawurlencode(urldecode($keyValuePair[1])) :
-                rawurlencode(urldecode($keyValuePair[0]));
-            $order[] = urldecode($keyValuePair[0]);
+        // PHP rewrites some names ("a.b" and "a b" are read as "a_b"). When that merges two names, the order of the pairs
+        // decides which value PHP reads, which the sorted form would lose: such query strings are kept as they were sent
+        @parse_str($qs, $read);
+        if (count($read) !== count($parameters)) {
+            return $qs;
         }
 
-        array_multisort($order, SORT_ASC, $parts);
+        $qs = $parameters;
+        ksort($qs);
 
-        return implode('&', $parts);
+        if (defined('PHP_QUERY_RFC3986')) {
+            return http_build_query($qs, '', '&', PHP_QUERY_RFC3986);
+        }
+
+        return str_replace(array('+', '%7E'), array('%20', '~'), http_build_query($qs, '', '&'));
     }
 
     /**
@@ -843,7 +837,8 @@ class Request
         $hasTrustedClientIpHeader = $clientIpHeader && $this->headers->has($clientIpHeader);
 
         if ($hasTrustedForwardedHeader) {
-            $forwardedHeader = $this->headers->get(self::$trustedHeaders[self::HEADER_FORWARDED]);
+            // the lines of a header make one comma-separated list, in which proxies append their values
+            $forwardedHeader = implode(',', $this->headers->get(self::$trustedHeaders[self::HEADER_FORWARDED], null, false));
             preg_match_all('{(for)=("?\[?)([a-z0-9\.:_\-/]*)}', $forwardedHeader, $matches);
             $forwardedClientIps = $matches[3];
 
@@ -852,7 +847,7 @@ class Request
         }
 
         if ($hasTrustedClientIpHeader) {
-            $xForwardedForClientIps = array_map('trim', explode(',', $this->headers->get($clientIpHeader)));
+            $xForwardedForClientIps = array_map('trim', explode(',', implode(',', $this->headers->get($clientIpHeader, null, false))));
 
             $xForwardedForClientIps = $this->normalizeAndFilterClientIps($xForwardedForClientIps, $ip);
             $clientIps = $xForwardedForClientIps;

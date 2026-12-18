@@ -686,4 +686,97 @@ XML;
 <response><foo dateTime="%s"/></response>
 ', $this->exampleDateTimeString);
     }
+
+    /**
+     * @dataProvider provideDocumentsWithDocType
+     */
+    public function testDocTypeIsRefusedBeforeParsing($xml)
+    {
+        $this->{method_exists($this, $_ = 'expectException') ? $_ : 'setExpectedException'}('Symfony\Component\Serializer\Exception\UnexpectedValueException', 'Document types are not allowed.');
+
+        $this->encoder->decode($xml, 'xml');
+    }
+
+    public static function provideDocumentsWithDocType()
+    {
+        $xml = '<!DOCTYPE response><response>';
+        $document = '<?xml version="1.0" encoding="UTF-16"?>'.$xml;
+
+        $cases = array(
+            'without declaration' => array($xml),
+            'after prolog content' => array("\xEF\xBB\xBF".'<?xml version="1.0"?><!-- comment --><?example value?>'.$xml),
+            'UTF-16LE with BOM' => array("\xFF\xFE".self::packBytes('v', $document)),
+            'UTF-16BE with BOM' => array("\xFE\xFF".self::packBytes('n', $document)),
+            'UTF-16BE with declaration' => array(self::packBytes('n', $document)),
+            'UTF-32BE' => array(self::packBytes('N', $document)),
+            'malformed processing instruction' => array('<?<!-- ?> -->'.$xml),
+            'declaration closed without question mark' => array('<?xml version="1.0">'.$xml.'?><response/></response>'),
+            'declaration closed without question mark, after encoding' => array('<?xml version="1.0" encoding="UTF-8" >'.$xml.'<!-- ?><response> -->'),
+            'EBCDIC' => array("\x4C\x6F\xA7\x94\x93\x40\xA5\x85\x99\xA2\x89\x96\x95\x7E\x7F\xF1\x4B\xF0\x7F\x6F\x6E\x4C\x5A\xC4\xD6\xC3\xE3\xE8\xD7\xC5\x40\x99\x6E\x4C\x99\x6E"),
+            'escape sequence in ISO-2022-JP' => array('<?xml version="1.0" encoding="ISO-2022-JP"?><!DOC'."\x1B(B".'TYPE response><response>'),
+            'long processing instruction target' => array('<?'.str_repeat('a', 50000)."\xC3\xA9 ".$xml.'<!-- ?><response> -->'),
+            'long processing instruction target once decoded' => array('<?xml version="1.0" encoding="ISO-8859-1"?><?'.str_repeat("\xE9", 25001).' '.$xml.'<!-- ?><response> -->'),
+            'too long prolog' => array('<!-- '.str_repeat('a', 50000).' --><response><![CDATA['.$xml.']]></response>'),
+            'UCS-4 with a byte order mark in the keyword' => array(self::packBytes('N', '<!')."\0\0\xFE\xFF".self::packBytes('N', substr($xml, 2))),
+            'UCS-4 with a reversed byte order mark in the keyword' => array(self::packBytes('N', '<!')."\xFF\xFE\0\0".self::packBytes('V', substr($xml, 2))),
+        );
+
+        if (function_exists('iconv') && false !== @iconv('UTF-7', 'UTF-8', '+ADw-')) {
+            $cases['UTF-7'] = array('<?xml version="1.0" encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-');
+            $cases['UTF-7 without white space before the encoding'] = array('<?xml version="1.0"encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-');
+            $cases['UTF-7 after many blanks'] = array('<?xml version="1.0"'.str_repeat(' ', 1000000).'encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-');
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @dataProvider provideDocumentsWithDocTypeText
+     */
+    public function testDocTypeTextIsAllowed($xml)
+    {
+        $this->assertSame('<!DOCTYPE response>', $this->encoder->decode($xml, 'xml'));
+    }
+
+    public static function provideDocumentsWithDocTypeText()
+    {
+        // 2.7 decodes comments as values, so the text is in a processing instruction instead
+        $xml = '<?example <!DOCTYPE response>?><response><![CDATA[<!DOCTYPE response>]]></response>';
+
+        $cases = array(
+            'UTF-8' => array($xml),
+            'ISO-8859-1' => array('<?xml version="1.0" encoding="ISO-8859-1"?>'."<?ex\xE9mple value?>".$xml),
+        );
+        $windows1252 = '<?xml version="1.0" encoding="Windows-1252"?>';
+        $dom = new \DOMDocument();
+        if (@$dom->loadXML($windows1252."<response>\x80</response>")) {
+            $cases['Windows-1252'] = array($windows1252."<?ex\xE9mple \x80?>".$xml);
+        }
+        $cases['long prolog'] = array('<?example '.str_repeat('a', 40000).'?>'.$xml);
+        $cases['long prolog in ISO-8859-1'] = array('<?xml version="1.0" encoding="ISO-8859-1"?><?example '.str_repeat("\xE9", 15000).'?>'.$xml);
+        $cases['Unicode processing instruction'] = array("<?ex\xC3\xA9mple value?>".$xml);
+
+        return $cases;
+    }
+
+    public function testDecodeUtf16WithBytesOfByteOrderMarks()
+    {
+        $document = self::packBytes('v', '<?xml version="1.0" encoding="UTF-16"?><response>').pack('v*', 0xFEFF, 0xFE44, 0xFF, 0xFF21).self::packBytes('v', '</response>');
+
+        $this->assertSame("\xEF\xBB\xBF\xEF\xB9\x84\xC3\xBF\xEF\xBC\xA1", $this->encoder->decode("\xFF\xFE".$document, 'xml'));
+    }
+
+    public function testDecodeOtherDeclaredEncoding()
+    {
+        if (!function_exists('iconv') || false === @iconv('UTF-7', 'UTF-8', 'caf+AOk-')) {
+            $this->markTestSkipped('UTF-7 conversion is not available.');
+        }
+
+        $this->assertSame("caf\xC3\xA9", $this->encoder->decode('<?xml version="1.0" encoding="UTF-7"?><response>caf+AOk-</response>', 'xml'));
+    }
+
+    private static function packBytes($format, $bytes)
+    {
+        return call_user_func_array('pack', array_merge(array($format.'*'), array_values(unpack('C*', $bytes))));
+    }
 }
