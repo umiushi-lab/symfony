@@ -722,6 +722,25 @@ class HttpCacheTest extends HttpCacheTestCase
         $this->assertEquals('Hello World', $this->response->getContent());
     }
 
+    public function testDoesNotAssignDefaultTtlWhenResponseIsPrivate()
+    {
+        $this->setNextResponse(200, array('Cache-Control' => 'private'));
+
+        $this->cacheConfig['default_ttl'] = 10;
+        $this->request('GET', '/');
+        $this->assertHttpKernelIsCalled();
+        $this->assertTraceContains('miss');
+        $this->assertTraceNotContains('store');
+        $this->assertTrue($this->response->headers->hasCacheControlDirective('private'));
+        $this->assertFalse($this->response->headers->hasCacheControlDirective('public'));
+        $this->assertFalse($this->response->headers->hasCacheControlDirective('s-maxage'));
+
+        $this->request('GET', '/');
+        $this->assertHttpKernelIsCalled();
+        $this->assertTraceContains('miss');
+        $this->assertTraceNotContains('fresh');
+    }
+
     public function testFetchesFullResponseWhenCacheStaleAndNoValidatorsPresent()
     {
         $time = \DateTime::createFromFormat('U', time() + 5);
@@ -847,6 +866,33 @@ class HttpCacheTest extends HttpCacheTestCase
         $this->assertTraceContains('valid');
         $this->assertTraceContains('store');
         $this->assertTraceNotContains('miss');
+    }
+
+    public function testValidationDoesNotRefreshTheCachedEntryWithTheEtagsOfTheClient()
+    {
+        $version = 1;
+        $this->setNextResponse(200, array(), '', function (Request $request, Response $response) use (&$version) {
+            $response->headers->set('Cache-Control', 'public');
+            $response->setEtag('v'.$version);
+            if (!$response->isNotModified($request)) {
+                $response->setContent('version '.$version);
+            }
+        });
+
+        foreach (array('"v2"', '*', '"foo", *') as $i => $ifNoneMatch) {
+            $version = 1;
+            $this->request('GET', '/'.$i);
+            $this->assertSame('version 1', $this->response->getContent());
+
+            $version = 2;
+            $this->request('GET', '/'.$i, array('HTTP_IF_NONE_MATCH' => $ifNoneMatch));
+            $this->assertHttpKernelIsCalled();
+            $this->assertSame('"v2"', $this->response->getEtag());
+
+            $this->request('GET', '/'.$i);
+            $this->assertSame('version 2', $this->response->getContent());
+            $this->assertSame('"v2"', $this->response->getEtag());
+        }
     }
 
     public function testServesResponseWhileFreshAndRevalidatesWithLastModifiedInformation()
