@@ -855,6 +855,34 @@ class RequestTest extends TestCase
         Request::setTrustedProxies(array());
     }
 
+    /**
+     * @dataProvider getClientIpsWithSeveralHeaderLinesProvider
+     */
+    public function testGetClientIpsWithSeveralHeaderLines($name, $lines)
+    {
+        Request::setTrustedProxies(array('10.0.0.2'));
+
+        $request = Request::create('/', 'GET', array(), array(), array(), array('REMOTE_ADDR' => '10.0.0.2'));
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(array('203.0.113.9', '192.168.1.10'), $request->getClientIps());
+
+        $lines[1] = str_replace('203.0.113.9', '203.0.113.10', $lines[1]);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(array('203.0.113.10', '192.168.1.10'), $request->getClientIps());
+
+        Request::setTrustedProxies(array());
+    }
+
+    public function getClientIpsWithSeveralHeaderLinesProvider()
+    {
+        return array(
+            array('X-Forwarded-For', array('192.168.1.10', '203.0.113.9')),
+            array('Forwarded', array('for=192.168.1.10', 'for=203.0.113.9')),
+        );
+    }
+
     public function getClientIpsForwardedProvider()
     {
         //              $expected                                  $remoteAddr  $httpForwarded                                       $trustedProxies

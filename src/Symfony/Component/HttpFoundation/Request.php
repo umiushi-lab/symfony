@@ -843,7 +843,8 @@ class Request
         $hasTrustedClientIpHeader = $clientIpHeader && $this->headers->has($clientIpHeader);
 
         if ($hasTrustedForwardedHeader) {
-            $forwardedHeader = $this->headers->get(self::$trustedHeaders[self::HEADER_FORWARDED]);
+            // the lines of a header make one comma-separated list, in which proxies append their values
+            $forwardedHeader = implode(',', $this->headers->get(self::$trustedHeaders[self::HEADER_FORWARDED], null, false));
             preg_match_all('{(for)=("?\[?)([a-z0-9\.:_\-/]*)}', $forwardedHeader, $matches);
             $forwardedClientIps = $matches[3];
 
@@ -852,7 +853,7 @@ class Request
         }
 
         if ($hasTrustedClientIpHeader) {
-            $xForwardedForClientIps = array_map('trim', explode(',', $this->headers->get($clientIpHeader)));
+            $xForwardedForClientIps = array_map('trim', explode(',', implode(',', $this->headers->get($clientIpHeader, null, false))));
 
             $xForwardedForClientIps = $this->normalizeAndFilterClientIps($xForwardedForClientIps, $ip);
             $clientIps = $xForwardedForClientIps;
